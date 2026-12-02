@@ -270,6 +270,26 @@ describe('MappingService', () => {
       expect(forEach1.expression).toBe('$cart2-x/fn:array/fn:map');
     });
 
+    it('should remove a for-expression loop over a removed param with that param, and leave the others', () => {
+      const targetJSONDoc = TestUtil.createJSONTargetOrderDoc();
+      paramsMap = TestUtil.createJSONParameterMap();
+      tree = new MappingTree(targetJSONDoc.documentType, targetJSONDoc.documentId, DocumentDefinitionType.JSON_SCHEMA);
+      MappingSerializerService.deserialize(getMultipleForEachJsonXslt(), targetJSONDoc, tree, paramsMap);
+
+      // The param is named by the `for` binding rather than by the select itself, so removal has to follow
+      // the binding to see the reference at all.
+      const loops = tree.children[0].children[0].children;
+      (loops[0] as ForEachItem).expression = 'for $i in $cart-x/fn:array/fn:map return $i';
+      (loops[1] as ForEachItem).expression = 'for $i in $cart2-x/fn:array/fn:map return $i';
+
+      MappingService.removeAllMappingsForDocument(tree, DocumentType.PARAM, 'cart-x');
+
+      expect(tree.children[0].children[0].children).toHaveLength(1);
+      expect((tree.children[0].children[0].children[0] as ForEachItem).expression).toBe(
+        'for $i in $cart2-x/fn:array/fn:map return $i',
+      );
+    });
+
     it('should not remove parameter mappings when detaching schema from source body', () => {
       targetDoc = TestUtil.createTargetOrderDoc();
       paramsMap = TestUtil.createParameterMap();
@@ -347,9 +367,9 @@ describe('MappingService', () => {
       expect(paramForEach.children[0].children).toHaveLength(3);
     });
 
-    it('should handle XPath extractFieldPaths throwing in hasStaleSourceDocument', () => {
+    it('should handle XPath extractReferencedFieldPaths throwing in hasStaleSourceDocument', () => {
       const consoleSpy = vi.spyOn(console, 'debug').mockImplementation(() => {});
-      const extractSpy = vi.spyOn(XPathService, 'extractFieldPaths').mockImplementation(() => {
+      const extractSpy = vi.spyOn(XPathService, 'extractReferencedFieldPaths').mockImplementation(() => {
         throw new Error('Unexpected XPath error');
       });
 
@@ -800,9 +820,9 @@ describe('MappingService', () => {
       expect(ifConditionItem.expression).toBe('invalid[[xpath]]syntax');
     });
 
-    it('should handle XPath extractFieldPaths throwing in hasStaleSourceField', () => {
+    it('should handle XPath extractReferencedFieldPaths throwing in hasStaleSourceField', () => {
       const consoleSpy = vi.spyOn(console, 'debug').mockImplementation(() => {});
-      const extractSpy = vi.spyOn(XPathService, 'extractFieldPaths').mockImplementation(() => {
+      const extractSpy = vi.spyOn(XPathService, 'extractReferencedFieldPaths').mockImplementation(() => {
         throw new Error('Unexpected XPath error');
       });
 
@@ -956,6 +976,14 @@ describe('MappingService', () => {
         select: '$sourceParam1/ns0:ShipOrder/Item/../ns0:OrderPerson',
         context: '$sourceParam1/ns0:ShipOrder/ns0:OrderPerson',
       },
+      {
+        select: 'for $i in /ns0:ShipOrder/Item return $i/SubItem',
+        context: '/ns0:ShipOrder/Item/SubItem',
+      },
+      {
+        select: 'distinct-values(for $i in /ns0:ShipOrder/Item return $i/SubItem)',
+        context: '/ns0:ShipOrder/Item',
+      },
     ])('should normalize .. in the loop select $select', ({ select, context }) => {
       const siblingForEach = new ForEachItem(itemItem);
       siblingForEach.expression = select;
@@ -964,6 +992,17 @@ describe('MappingService', () => {
       const contextPath = siblingForEach.contextPath!;
       expect(contextPath.isRelative).toBe(false);
       expect(XPathService.toXPathString(contextPath)).toBe(context);
+    });
+
+    it('should resolve contextPath for ForEachGroupItem with a for expression', () => {
+      const groupItem = new ForEachGroupItem(shipOrderItem);
+      groupItem.expression = 'for $i in /ns0:ShipOrder/Item return $i/SubItem';
+      groupItem.groupingExpression = 'Title';
+      shipOrderItem.children = [groupItem];
+
+      const contextPath = groupItem.contextPath!;
+      expect(contextPath.isRelative).toBe(false);
+      expect(XPathService.toXPathString(contextPath)).toBe('/ns0:ShipOrder/Item/SubItem');
     });
 
     describe('a relative loop nested in a $variable loop', () => {
@@ -1452,6 +1491,25 @@ describe('MappingService', () => {
       expect(ifItem!.expression).toBe('Note');
       expect(fieldItem.parent).toBe(ifItem);
       expect(itemItem.children).toEqual([ifItem]);
+    });
+
+    it.each([
+      ['a top-level for expression', 'for $i in /ns0:ShipOrder/Item return $i'],
+      ['a for expression whose return path descends', 'for $i in /ns0:ShipOrder return $i/Item'],
+    ])('should map a dropped source field relatively and guard it inside a loop selected by %s', (_d, expression) => {
+      // Dropping into an `xsl:for-each` is driven entirely by the loop's context path, so a `for` select
+      // has to produce the same relative value-of and the same guard a plain path select does. Reported
+      // absolutely instead, the value-of would re-read the whole collection on every iteration.
+      const forEach = rootItem.children[0] as ForEachItem;
+      forEach.expression = expression;
+
+      MappingService.mapToField(sourceField, fieldItem);
+      expect((fieldItem.children[0] as ValueOfSelector).expression).toBe('Note');
+
+      const ifItem = MappingService.tryAutoOptionalIfWrap(fieldItem, sourceField, false);
+      expect(ifItem).toBeInstanceOf(IfItem);
+      expect(ifItem?.expression).toBe('Note');
+      expect(fieldItem.parent).toBe(ifItem);
     });
 
     it('should not wrap when the source path goes through a collection the field does not iterate', () => {

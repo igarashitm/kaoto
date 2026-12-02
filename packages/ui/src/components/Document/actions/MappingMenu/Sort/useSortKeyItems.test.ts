@@ -31,6 +31,24 @@ describe('useSortKeyItems', () => {
     expect(result.current).toEqual([]);
   });
 
+  it.each([
+    ['a top-level for expression', 'for $i in /ShipOrder/Item return $i'],
+    ['a for expression whose return path descends', 'for $i in /ShipOrder return $i/Item'],
+    ['a parenthesized for expression', '(for $i in /ShipOrder/Item return $i)'],
+  ])('should offer the sort keys of the loop context named by %s', (_description, expression) => {
+    // The hook reads `mapping.contextPath`, so a `for` select has to resolve to the same loop context a
+    // plain path select does before any sort key can be offered at all.
+    const forEachItem = new ForEachItem(mappingTree);
+    forEachItem.expression = expression;
+
+    const { result } = renderHook(() => useSortKeyItems(forEachItem), { wrapper });
+    const xpaths = result.current.map((opt) => opt.xpath);
+    expect(xpaths).toContain('Title');
+    expect(xpaths).toContain('Note');
+    expect(xpaths).toContain('Quantity');
+    expect(xpaths).toContain('Price');
+  });
+
   it('should return descendant fields as options for a valid for-each expression', () => {
     const forEachItem = new ForEachItem(mappingTree);
     forEachItem.expression = '/ShipOrder/Item';
