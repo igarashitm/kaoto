@@ -23,6 +23,11 @@ export type LauncherExtraction = (launcherJarPath: string, destinationDir: strin
 
 const LAUNCHER_EXTRACTION_TIMEOUT_MS = 5 * 60 * 1000;
 
+/** Removes a folder and everything in it */
+export type DirectoryRemoval = (dir: string) => Promise<void>;
+
+const removeDirectoryRecursively: DirectoryRemoval = (dir) => fs.promises.rm(dir, { recursive: true, force: true });
+
 /** Extracts the launcher with the Spring Boot jar mode tools: `java -Djarmode=tools -jar <jar> extract --destination <dir>` */
 export const extractLauncherWithJarMode: LauncherExtraction = async (launcherJarPath, destinationDir) => {
 	await promisify(execFile)('java', ['-Djarmode=tools', '-jar', launcherJarPath, 'extract', '--destination', destinationDir], {
@@ -43,6 +48,7 @@ export class CamelLauncherDownloader {
 		customStorageDir?: string,
 		private readonly download: FileDownload = downloadFile,
 		private readonly extract: LauncherExtraction = extractLauncherWithJarMode,
+		private readonly removeDirectory: DirectoryRemoval = removeDirectoryRecursively,
 	) {
 		// Use custom storage dir, extension global storage, or fallback to temp
 		this.storageDir = customStorageDir || context?.globalStorageUri.fsPath || path.join(os.tmpdir(), 'vscode-kaoto-camel-launcher');
@@ -101,7 +107,7 @@ export class CamelLauncherDownloader {
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			KaotoOutputChannel.logWarning(`Failed to extract Camel Launcher ${launcherJarPath}, running it from the jar: ${message}`);
-			await fs.promises.rm(extractionDir, { recursive: true, force: true });
+			await this.removeTemporaryFolder(extractionDir);
 			return launcherJarPath;
 		}
 	}
@@ -117,14 +123,27 @@ export class CamelLauncherDownloader {
 			return;
 		} catch {
 			if (fs.existsSync(extractedJarPath)) {
-				await fs.promises.rm(extractionDir, { recursive: true, force: true });
+				await this.removeTemporaryFolder(extractionDir);
 				return;
 			}
 		}
 
 		// An `extracted/` without the launcher jar is not a finished extraction, so nothing runs from it
-		await fs.promises.rm(extractedDir, { recursive: true, force: true });
+		await this.removeDirectory(extractedDir);
 		await fs.promises.rename(extractionDir, extractedDir);
+	}
+
+	/**
+	 * Removes a temporary extraction folder. A failure only leaves a folder behind, so it is logged and does not change
+	 * which launcher runs: on Windows a virus scanner or an indexer can hold one of its files open for a moment.
+	 */
+	private async removeTemporaryFolder(extractionDir: string): Promise<void> {
+		try {
+			await this.removeDirectory(extractionDir);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			KaotoOutputChannel.logWarning(`Could not remove the temporary folder ${extractionDir}: ${message}`);
+		}
 	}
 
 	/**

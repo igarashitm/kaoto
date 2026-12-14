@@ -2,7 +2,7 @@ import { assert } from 'chai';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
-import { CamelLauncherDownloader, LauncherExtraction, LauncherNotFoundError } from '../../services/CamelLauncherDownloader';
+import { CamelLauncherDownloader, DirectoryRemoval, LauncherExtraction, LauncherNotFoundError } from '../../services/CamelLauncherDownloader';
 import { FileDownload, HttpStatusError } from '../../utils/Download';
 import { isRedHatBuild } from '../../utils/Version';
 
@@ -294,6 +294,40 @@ suite('CamelLauncherDownloader Tests', () => {
 			assert.equal(result, getExtractedJarPath(affectedVersion));
 			assert.isTrue(fs.existsSync(fileOfOtherWindow), 'the extraction of the other window is kept');
 			assert.sameMembers(fs.readdirSync(path.dirname(launcherJarPath)), [path.basename(launcherJarPath), 'extracted']);
+		});
+
+		/** Fails like `fs.rm` does on Windows when a process holds a file of the folder open */
+		const failingRemoval: DirectoryRemoval = (dir) =>
+			Promise.reject(Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${dir}'`), { code: 'EBUSY' }));
+
+		test('Should run the launcher jar when the extraction fails and its temporary folder cannot be removed', async () => {
+			const launcherJarPath = writeLauncherJar(affectedVersion);
+			const failingExtraction: LauncherExtraction = () => Promise.reject(new Error('No space left on device'));
+
+			const result = await new CamelLauncherDownloader(undefined, testStoragePath, failIfDownloaded, failingExtraction, failingRemoval).ensureLauncher(
+				affectedVersion,
+			);
+
+			assert.equal(result, launcherJarPath);
+		});
+
+		test('Should run the launcher that another window extracted when the temporary folder cannot be removed', async () => {
+			writeLauncherJar(affectedVersion);
+			const extractedDir = path.dirname(getExtractedJarPath(affectedVersion));
+			const extractionWhileAnotherWindowFinishes: LauncherExtraction = async (jarPath, destinationDir) => {
+				await fakeJarModeExtraction(jarPath, extractedDir);
+				await fakeJarModeExtraction(jarPath, destinationDir);
+			};
+
+			const result = await new CamelLauncherDownloader(
+				undefined,
+				testStoragePath,
+				failIfDownloaded,
+				extractionWhileAnotherWindowFinishes,
+				failingRemoval,
+			).ensureLauncher(affectedVersion);
+
+			assert.equal(result, getExtractedJarPath(affectedVersion));
 		});
 	});
 
