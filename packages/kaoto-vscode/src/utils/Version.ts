@@ -14,10 +14,29 @@
  * limitations under the License.
  */
 
+import { compare, validate } from 'compare-versions';
+
 export function normalizeVersionForSemver(version: string): string {
 	return version.replace(/\.redhat-\d+$/, '');
 }
 
 export function isRedHatBuild(version: string): boolean {
 	return version.includes('.redhat-');
+}
+
+/** The first community Camel Launcher that bundles Citrus 5.0.2 or later. */
+const FIRST_LAUNCHER_WITHOUT_NESTED_JAR_PATH_ISSUES = '4.23.0';
+
+/**
+ * Whether the Camel Launcher of this version fails on Windows when it runs from its Spring Boot fat jar.
+ * Up to 4.22.x, and in the Red Hat builds, the launcher bundles Citrus 5.0.0, which turns the `nested:` URL of its own
+ * jar into a file path, so `camel test` fails with an InvalidPathException
+ * (https://github.com/citrusframework/citrus/issues/1725). An extracted launcher has plain `file:` URLs instead.
+ * A version that cannot be read is treated as affected, since an extracted launcher works for any version.
+ */
+export function isLauncherAffectedByNestedJarPaths(version: string): boolean {
+	if (isRedHatBuild(version) || !validate(version)) {
+		return true;
+	}
+	return compare(version, FIRST_LAUNCHER_WITHOUT_NESTED_JAR_PATH_ISSUES, '<');
 }

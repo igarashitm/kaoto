@@ -1,10 +1,12 @@
 import * as fs from 'fs'; // NOSONAR
 import * as path from 'path'; // NOSONAR
 import * as os from 'os'; // NOSONAR
+import { execFile } from 'child_process'; // NOSONAR
+import { promisify } from 'util'; // NOSONAR
 import { ExtensionContext } from 'vscode';
 import { KaotoOutputChannel } from '../extension/KaotoOutputChannel';
 import { downloadFile, downloadIntoPlace, FileDownload, HttpStatusError } from '../utils/Download';
-import { isRedHatBuild } from '../utils/Version';
+import { isLauncherAffectedByNestedJarPaths, isRedHatBuild } from '../utils/Version';
 
 /**
  * Error thrown when Camel Launcher version is not found (404)
@@ -15,6 +17,18 @@ export class LauncherNotFoundError extends Error {
 		this.name = 'LauncherNotFoundError';
 	}
 }
+
+/** Extracts a Camel Launcher fat jar into a folder: a launcher jar with the same name, and its libraries in `lib/` */
+export type LauncherExtraction = (launcherJarPath: string, destinationDir: string) => Promise<void>;
+
+const LAUNCHER_EXTRACTION_TIMEOUT_MS = 5 * 60 * 1000;
+
+/** Extracts the launcher with the Spring Boot jar mode tools: `java -Djarmode=tools -jar <jar> extract --destination <dir>` */
+export const extractLauncherWithJarMode: LauncherExtraction = async (launcherJarPath, destinationDir) => {
+	await promisify(execFile)('java', ['-Djarmode=tools', '-jar', launcherJarPath, 'extract', '--destination', destinationDir], {
+		timeout: LAUNCHER_EXTRACTION_TIMEOUT_MS,
+	});
+};
 
 /**
  * Service for downloading and managing Camel Launcher JAR distributions
@@ -28,6 +42,7 @@ export class CamelLauncherDownloader {
 		context?: ExtensionContext,
 		customStorageDir?: string,
 		private readonly download: FileDownload = downloadFile,
+		private readonly extract: LauncherExtraction = extractLauncherWithJarMode,
 	) {
 		// Use custom storage dir, extension global storage, or fallback to temp
 		this.storageDir = customStorageDir || context?.globalStorageUri.fsPath || path.join(os.tmpdir(), 'vscode-kaoto-camel-launcher');
@@ -41,22 +56,55 @@ export class CamelLauncherDownloader {
 	/**
 	 * Ensure Camel Launcher is available, downloading if necessary
 	 * @param version - Camel version to download
-	 * @returns Path to the camel launcher JAR file
+	 * @returns Path to the camel launcher JAR file to run: the extracted launcher for a version that fails from its fat jar
 	 */
 	async ensureLauncher(version: string): Promise<string> {
 		const launcherDir = this.getLauncherDirectory(version);
 		const jarPath = path.join(launcherDir, `camel-launcher-${version}.jar`);
 
-		// Check if JAR already exists
 		if (fs.existsSync(jarPath)) {
 			KaotoOutputChannel.logInfo(`Camel Launcher ${version} already available at: ${jarPath}`);
-			return jarPath;
+		} else {
+			KaotoOutputChannel.logInfo(`Downloading Camel Launcher ${version}...`);
+			await this.downloadLauncher(version, launcherDir);
 		}
 
-		// Download JAR
-		KaotoOutputChannel.logInfo(`Downloading Camel Launcher ${version}...`);
-		await this.downloadLauncher(version, launcherDir);
-		return jarPath;
+		if (!isLauncherAffectedByNestedJarPaths(version)) {
+			return jarPath;
+		}
+		return this.ensureExtractedLauncher(jarPath);
+	}
+
+	/**
+	 * Extracts the launcher fat jar into `extracted/` next to it, once, and returns the extracted launcher jar.
+	 * The extraction goes to a temporary folder first, so an interrupted one is never used.
+	 * @returns the extracted launcher jar, or the fat jar when the extraction fails
+	 */
+	private async ensureExtractedLauncher(launcherJarPath: string): Promise<string> {
+		const launcherDir = path.dirname(launcherJarPath);
+		const extractedDir = path.join(launcherDir, 'extracted');
+		const extractedJarPath = path.join(extractedDir, path.basename(launcherJarPath));
+		if (fs.existsSync(extractedJarPath)) {
+			return extractedJarPath;
+		}
+
+		const extractionDir = path.join(launcherDir, `extracting-${process.pid}-${Date.now()}`);
+		try {
+			KaotoOutputChannel.logInfo(`Extracting Camel Launcher ${launcherJarPath}...`);
+			await this.extract(launcherJarPath, extractionDir);
+			if (!fs.existsSync(path.join(extractionDir, path.basename(launcherJarPath)))) {
+				throw new Error('the extraction wrote no launcher jar');
+			}
+			await fs.promises.rm(extractedDir, { recursive: true, force: true });
+			await fs.promises.rename(extractionDir, extractedDir);
+			KaotoOutputChannel.logInfo(`Camel Launcher extracted to: ${extractedDir}`);
+			return extractedJarPath;
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			KaotoOutputChannel.logWarning(`Failed to extract Camel Launcher ${launcherJarPath}, running it from the jar: ${message}`);
+			await fs.promises.rm(extractionDir, { recursive: true, force: true });
+			return launcherJarPath;
+		}
 	}
 
 	/**

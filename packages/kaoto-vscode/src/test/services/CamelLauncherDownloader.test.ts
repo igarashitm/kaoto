@@ -2,7 +2,7 @@ import { assert } from 'chai';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
-import { CamelLauncherDownloader, LauncherNotFoundError } from '../../services/CamelLauncherDownloader';
+import { CamelLauncherDownloader, LauncherExtraction, LauncherNotFoundError } from '../../services/CamelLauncherDownloader';
 import { FileDownload, HttpStatusError } from '../../utils/Download';
 import { isRedHatBuild } from '../../utils/Version';
 
@@ -167,6 +167,115 @@ suite('CamelLauncherDownloader Tests', () => {
 		assert.isTrue(isRedHatBuild('4.14.2.redhat-00019'));
 		assert.isFalse(isRedHatBuild('4.18.0'));
 		assert.isFalse(isRedHatBuild('4.14.5'));
+	});
+
+	suite('Extracted launcher', () => {
+		const affectedVersion = '4.22.1.redhat-00021';
+
+		function writeLauncherJar(version: string): string {
+			const launcherDir = path.join(testStoragePath, `camel-launcher-${version}`);
+			fs.mkdirSync(launcherDir, { recursive: true });
+			const jarPath = path.join(launcherDir, `camel-launcher-${version}.jar`);
+			fs.writeFileSync(jarPath, 'launcher jar content');
+			return jarPath;
+		}
+
+		function getExtractedJarPath(version: string): string {
+			return path.join(testStoragePath, `camel-launcher-${version}`, 'extracted', `camel-launcher-${version}.jar`);
+		}
+
+		/** Writes what `java -Djarmode=tools -jar <jar> extract` writes: a thin jar named like the launcher jar, and lib/ */
+		const fakeJarModeExtraction: LauncherExtraction = async (launcherJarPath, destinationDir) => {
+			await fs.promises.mkdir(path.join(destinationDir, 'lib'), { recursive: true });
+			await fs.promises.writeFile(path.join(destinationDir, path.basename(launcherJarPath)), 'thin jar content');
+			await fs.promises.writeFile(path.join(destinationDir, 'lib', 'citrus-api-5.0.0.jar'), 'library content');
+		};
+
+		const failIfCalled: LauncherExtraction = () => Promise.reject(new Error('The launcher should not be extracted'));
+		const failIfDownloaded: FileDownload = () => Promise.reject(new Error('The launcher should not be downloaded'));
+
+		test('Should extract a launcher that an earlier Kaoto version downloaded, and run the extracted jar', async () => {
+			const launcherJarPath = writeLauncherJar(affectedVersion);
+			const extractedLaunchers: string[] = [];
+			const extract: LauncherExtraction = async (jarPath, destinationDir) => {
+				extractedLaunchers.push(jarPath);
+				await fakeJarModeExtraction(jarPath, destinationDir);
+			};
+
+			const result = await new CamelLauncherDownloader(undefined, testStoragePath, failIfDownloaded, extract).ensureLauncher(affectedVersion);
+
+			assert.equal(result, getExtractedJarPath(affectedVersion));
+			assert.deepEqual(extractedLaunchers, [launcherJarPath]);
+			assert.isTrue(fs.existsSync(launcherJarPath), 'the launcher jar is kept');
+			assert.isTrue(fs.existsSync(path.join(path.dirname(result), 'lib', 'citrus-api-5.0.0.jar')));
+		});
+
+		test('Should reuse the extracted launcher without extracting it again', async () => {
+			writeLauncherJar(affectedVersion);
+			await new CamelLauncherDownloader(undefined, testStoragePath, failIfDownloaded, fakeJarModeExtraction).ensureLauncher(affectedVersion);
+
+			const result = await new CamelLauncherDownloader(undefined, testStoragePath, failIfDownloaded, failIfCalled).ensureLauncher(affectedVersion);
+
+			assert.equal(result, getExtractedJarPath(affectedVersion));
+		});
+
+		test('Should download and then extract a launcher that is not in the storage yet', async () => {
+			const download: FileDownload = async (_url, targetPath) => {
+				await fs.promises.writeFile(targetPath, 'downloaded jar content');
+			};
+
+			const result = await new CamelLauncherDownloader(undefined, testStoragePath, download, fakeJarModeExtraction).ensureLauncher(affectedVersion);
+
+			assert.equal(result, getExtractedJarPath(affectedVersion));
+		});
+
+		test('Should run the launcher jar of a version that needs no extraction', async () => {
+			const launcherJarPath = writeLauncherJar('4.24.0');
+
+			const result = await new CamelLauncherDownloader(undefined, testStoragePath, failIfDownloaded, failIfCalled).ensureLauncher('4.24.0');
+
+			assert.equal(result, launcherJarPath);
+		});
+
+		test('Should run the launcher jar and keep no partial extraction when the extraction fails', async () => {
+			const launcherJarPath = writeLauncherJar(affectedVersion);
+			const failingExtraction: LauncherExtraction = async (jarPath, destinationDir) => {
+				await fakeJarModeExtraction(jarPath, destinationDir);
+				throw new Error('No space left on device');
+			};
+
+			const result = await new CamelLauncherDownloader(undefined, testStoragePath, failIfDownloaded, failingExtraction).ensureLauncher(affectedVersion);
+
+			assert.equal(result, launcherJarPath);
+			assert.deepEqual(fs.readdirSync(path.dirname(launcherJarPath)), [path.basename(launcherJarPath)]);
+		});
+
+		test('Should run the launcher jar when the extraction writes no launcher jar', async () => {
+			const launcherJarPath = writeLauncherJar(affectedVersion);
+			const extractionWithoutJar: LauncherExtraction = async (_jarPath, destinationDir) => {
+				await fs.promises.mkdir(path.join(destinationDir, 'lib'), { recursive: true });
+			};
+
+			const result = await new CamelLauncherDownloader(undefined, testStoragePath, failIfDownloaded, extractionWithoutJar).ensureLauncher(
+				affectedVersion,
+			);
+
+			assert.equal(result, launcherJarPath);
+			assert.deepEqual(fs.readdirSync(path.dirname(launcherJarPath)), [path.basename(launcherJarPath)]);
+		});
+
+		test('Should extract again when an earlier extraction left a folder without the launcher jar', async () => {
+			writeLauncherJar(affectedVersion);
+			const extractedDir = path.dirname(getExtractedJarPath(affectedVersion));
+			fs.mkdirSync(path.join(extractedDir, 'lib'), { recursive: true });
+
+			const result = await new CamelLauncherDownloader(undefined, testStoragePath, failIfDownloaded, fakeJarModeExtraction).ensureLauncher(
+				affectedVersion,
+			);
+
+			assert.equal(result, getExtractedJarPath(affectedVersion));
+			assert.isTrue(fs.existsSync(result));
+		});
 	});
 
 	test('Should use RedHat Maven repository for RedHat builds', () => {

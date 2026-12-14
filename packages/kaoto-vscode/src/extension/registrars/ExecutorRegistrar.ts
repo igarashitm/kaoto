@@ -24,6 +24,8 @@ import {
 } from '../../constants';
 import { sendCommandTrackingEvent } from './TrackingEvent';
 import {
+	getInstalledCamelPluginNames,
+	runCamelLauncherCommandWithStatusBar,
 	runJBangCommandWithStatusBar,
 	verifyJavaExists,
 	verifyJBangExists,
@@ -34,6 +36,9 @@ import { KaotoOutputChannel } from '../KaotoOutputChannel';
 import { KaotoCatalogService } from '../../services/KaotoCatalogService';
 import { ensureExecutorAvailable } from '../../executors/ExecutorInitializer';
 import { IRegistrar } from './IRegistrar';
+
+/** The Camel CLI plugins that Kaoto commands run: `camel kubernetes …` and `camel test …` */
+const CAMEL_PLUGINS_USED_BY_KAOTO = ['kubernetes', 'test'];
 
 export class ExecutorRegistrar implements IRegistrar {
 	constructor(
@@ -123,8 +128,33 @@ export class ExecutorRegistrar implements IRegistrar {
 		}
 	}
 
+	/**
+	 * Adds the plugins Kaoto uses to the Camel Launcher plugin configuration when they are missing.
+	 * The Red Hat builds of the launcher do not register their bundled plugins on Windows until they are added, and a
+	 * command such as `kubernetes export --cluster-type=openshift` then fails as an unknown option of `camel export`.
+	 */
+	public async checkCamelLauncherPlugins(launcherJarPath: string) {
+		const pluginGetOutput = await runCamelLauncherCommandWithStatusBar(launcherJarPath, 'plugin get', 'Checking Camel Launcher plugins...');
+		if (!pluginGetOutput.success) {
+			KaotoOutputChannel.logError(`Failed to list the Camel Launcher plugins: ${pluginGetOutput.stderr}`);
+			return;
+		}
+
+		const installedPluginNames = getInstalledCamelPluginNames(pluginGetOutput.stdout);
+		const pluginsToAdd = CAMEL_PLUGINS_USED_BY_KAOTO.filter((plugin) => !installedPluginNames.includes(plugin));
+		for (const plugin of pluginsToAdd) {
+			const output = await runCamelLauncherCommandWithStatusBar(launcherJarPath, `plugin add ${plugin}`, `Adding Camel Launcher ${plugin} plugin...`);
+			if (output.success) {
+				KaotoOutputChannel.logInfo(`Camel Launcher ${plugin} plugin was added.`);
+			} else {
+				KaotoOutputChannel.logError(`Failed to add Camel Launcher ${plugin} plugin: ${output.stderr}`);
+				vscode.window.showWarningMessage(`Failed to add Camel Launcher ${plugin} plugin: ${output.stderr}`);
+			}
+		}
+	}
+
 	public async checkCamelJBangPlugins() {
-		const camelPlugins = await verifyCamelPluginsAreInstalled(['kubernetes', 'test']);
+		const camelPlugins = await verifyCamelPluginsAreInstalled(CAMEL_PLUGINS_USED_BY_KAOTO);
 		const camelPluginsToInstall = camelPlugins.filter((plugin) => !plugin.installed).map((plugin) => plugin.plugin);
 		if (camelPluginsToInstall.length > 0) {
 			for (const plugin of camelPluginsToInstall) {

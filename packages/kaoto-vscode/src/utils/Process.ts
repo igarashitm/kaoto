@@ -40,6 +40,32 @@ export async function verifyCamelPluginsAreInstalled(plugins: string[]): Promise
 	});
 }
 
+export async function runCamelLauncherCommandWithStatusBar(launcherJarPath: string, args: string, msg: string): Promise<CommandOutput> {
+	return runCommandWithStatusBar(`java -jar "${launcherJarPath}" ${args}`, msg);
+}
+
+/**
+ * Returns the plugin names in the NAME column of the table that `camel plugin get` prints.
+ * The CLI prints nothing when no plugin is installed.
+ */
+export function getInstalledCamelPluginNames(pluginGetOutput: string): string[] {
+	const lines = pluginGetOutput.split(/\r?\n/);
+	const headerIndex = lines.findIndex((line) => line.trim().startsWith('NAME '));
+	if (headerIndex === -1) {
+		return [];
+	}
+
+	const pluginNames: string[] = [];
+	for (const line of lines.slice(headerIndex + 1)) {
+		const pluginName = line.trim().split(/\s+/)[0];
+		if (!pluginName) {
+			break;
+		}
+		pluginNames.push(pluginName);
+	}
+	return pluginNames;
+}
+
 export async function verifyJBangTrustedSources(urls: string[]): Promise<{ url: string; exists: boolean }[]> {
 	return await runJBangCommandWithStatusBar(`trust list`, `Checking JBang Trusted Sources...`).then((output) => {
 		return urls.map((url) => ({ url, exists: output.stdout.includes(url) }));

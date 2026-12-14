@@ -10,6 +10,7 @@ export interface IExecutorHandler {
 	checkJavaOnPath(): Promise<boolean>;
 	checkJBangTrustedSources(): Promise<void>;
 	checkCamelJBangPlugins(): Promise<void>;
+	checkCamelLauncherPlugins(launcherJarPath: string): Promise<void>;
 	setExecutorAvailable(available: boolean): Promise<void>;
 }
 
@@ -75,6 +76,7 @@ export async function ensureExecutorAvailable(
 			const statusBarMessage = vscode.window.setStatusBarMessage(`Kaoto: Preparing Camel Launcher ${version}...`);
 			try {
 				const launcherPath = await downloader.ensureLauncher(version);
+				await contextHandler.checkCamelLauncherPlugins(launcherPath);
 				KaotoOutputChannel.logInfo(`Camel Launcher ${version} ready at: ${launcherPath}`);
 				vscode.window.setStatusBarMessage('$(check) Kaoto: Camel Launcher ready', 3000);
 				await contextHandler.setExecutorAvailable(true);
