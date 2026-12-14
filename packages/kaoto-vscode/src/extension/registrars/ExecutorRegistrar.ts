@@ -134,7 +134,7 @@ export class ExecutorRegistrar implements IRegistrar {
 	 * command such as `kubernetes export --cluster-type=openshift` then fails as an unknown option of `camel export`.
 	 */
 	public async checkCamelLauncherPlugins(launcherJarPath: string) {
-		const pluginGetOutput = await runCamelLauncherCommandWithStatusBar(launcherJarPath, 'plugin get', 'Checking Camel Launcher plugins...');
+		const pluginGetOutput = await runCamelLauncherCommandWithStatusBar(launcherJarPath, ['plugin', 'get'], 'Checking Camel Launcher plugins...');
 		if (!pluginGetOutput.success) {
 			KaotoOutputChannel.logError(`Failed to list the Camel Launcher plugins: ${pluginGetOutput.stderr}`);
 			return;
@@ -143,7 +143,7 @@ export class ExecutorRegistrar implements IRegistrar {
 		const installedPluginNames = getInstalledCamelPluginNames(pluginGetOutput.stdout);
 		const pluginsToAdd = CAMEL_PLUGINS_USED_BY_KAOTO.filter((plugin) => !installedPluginNames.includes(plugin));
 		for (const plugin of pluginsToAdd) {
-			const output = await runCamelLauncherCommandWithStatusBar(launcherJarPath, `plugin add ${plugin}`, `Adding Camel Launcher ${plugin} plugin...`);
+			const output = await runCamelLauncherCommandWithStatusBar(launcherJarPath, ['plugin', 'add', plugin], `Adding Camel Launcher ${plugin} plugin...`);
 			if (output.success) {
 				KaotoOutputChannel.logInfo(`Camel Launcher ${plugin} plugin was added.`);
 			} else {

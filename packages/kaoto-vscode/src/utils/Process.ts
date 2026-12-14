@@ -15,7 +15,7 @@
  */
 
 import { window } from 'vscode';
-import { exec } from 'child_process'; // NOSONAR
+import { exec, execFile } from 'child_process'; // NOSONAR
 import { promisify } from 'util'; // NOSONAR
 
 export interface CommandOutput {
@@ -40,8 +40,8 @@ export async function verifyCamelPluginsAreInstalled(plugins: string[]): Promise
 	});
 }
 
-export async function runCamelLauncherCommandWithStatusBar(launcherJarPath: string, args: string, msg: string): Promise<CommandOutput> {
-	return runCommandWithStatusBar(`java -jar "${launcherJarPath}" ${args}`, msg);
+export async function runCamelLauncherCommandWithStatusBar(launcherJarPath: string, args: string[], msg: string): Promise<CommandOutput> {
+	return runFileWithStatusBar('java', ['-jar', launcherJarPath, ...args], msg);
 }
 
 /**
@@ -78,9 +78,21 @@ export async function runJBangCommandWithStatusBar(args: string, msg: string): P
 
 export async function runCommandWithStatusBar(command: string, msg: string): Promise<CommandOutput> {
 	const execPromise = promisify(exec);
+	return runWithStatusBar(() => execPromise(command), msg);
+}
+
+/**
+ * Runs a program without a shell, so each argument reaches it as it is: a `$`, a `%` or a quote in a path is not expanded.
+ */
+export async function runFileWithStatusBar(file: string, args: string[], msg: string): Promise<CommandOutput> {
+	const execFilePromise = promisify(execFile);
+	return runWithStatusBar(() => execFilePromise(file, args), msg);
+}
+
+async function runWithStatusBar(run: () => Promise<{ stdout: string; stderr: string }>, msg: string): Promise<CommandOutput> {
 	const statusBarMessage = window.setStatusBarMessage(`Kaoto: ${msg}`);
 	try {
-		const { stdout, stderr } = await execPromise(command);
+		const { stdout, stderr } = await run();
 		return { stdout, stderr, success: true };
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
