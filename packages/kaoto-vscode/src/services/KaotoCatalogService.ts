@@ -758,7 +758,7 @@ export class KaotoCatalogService {
 			}
 
 			this.lastNotifiedRedHatVersion = catalog.version;
-			const executorType = vscode.workspace.getConfiguration().get<ExecutorType>(KAOTO_EXECUTOR_TYPE_SETTING_ID) || 'jbang';
+			const executorType = vscode.workspace.getConfiguration().get<ExecutorType>(KAOTO_EXECUTOR_TYPE_SETTING_ID) || 'camel-launcher';
 			await this.redHatNotificationService.showRedHatMavenNotification(catalog.version, executorType);
 		} catch (error) {
 			const errorMsg = error instanceof Error ? error.message : String(error);

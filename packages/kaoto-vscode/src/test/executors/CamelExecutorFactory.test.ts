@@ -54,12 +54,19 @@ suite('CamelExecutorFactory Tests', () => {
 		assert.instanceOf(executor, CamelLauncherExecutor);
 	});
 
-	test('Should use jbang as default when no type specified', async () => {
+	test('Should use camel-launcher as default when no type specified', async () => {
 		await vscode.workspace.getConfiguration().update('kaoto.executor.type', undefined, vscode.ConfigurationTarget.Global);
+
+		// Inject a mock downloader that returns a fake JAR path without network access
+		const fakeJarPath = path.join(testStoragePath, 'camel-launcher-fake.jar');
+		fs.writeFileSync(fakeJarPath, 'fake jar content');
+		const mockDownloader = new CamelLauncherDownloader(undefined, testStoragePath);
+		mockDownloader.ensureLauncher = async () => fakeJarPath;
+		(CamelExecutorFactory as any).downloader = mockDownloader;
 
 		const executor = await CamelExecutorFactory.createExecutor();
 
-		assert.instanceOf(executor, JBangExecutor);
+		assert.instanceOf(executor, CamelLauncherExecutor);
 	});
 
 	test('Should check if executor is available', async () => {

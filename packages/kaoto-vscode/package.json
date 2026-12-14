@@ -1279,10 +1279,10 @@
             ],
             "enumDescriptions": [
               "Use JBang to execute Camel commands (requires JBang installation)",
-              "(experimental) Use Camel Launcher to execute Camel commands"
+              "Use Camel Launcher to execute Camel commands (no JBang installation required)"
             ],
-            "markdownDescription": "Select the executor type for running Camel integrations.\n\n**JBang**: Traditional approach using JBang CLI (requires JBang installation).\n\n**Camel Launcher**: (experimental) New approach using standalone Camel Launcher (no JBang required, automatically downloaded).",
-            "default": "jbang",
+            "markdownDescription": "Select the executor type for running Camel integrations.\n\n**Camel Launcher** (default): Uses the standalone Camel Launcher (no JBang required, automatically downloaded).\n\n**JBang**: Traditional approach using JBang CLI (requires JBang installation).",
+            "default": "camel-launcher",
             "tags": [
               "usesOnlineServices"
             ],
@@ -1299,6 +1299,7 @@
             "default": [
               "--dev",
               "--logging-level=info",
+              "--skip-plugins",
               "*.xsl"
             ],
             "order": 2
@@ -1312,7 +1313,8 @@
             "additionalProperties": false,
             "markdownDescription": "User defined arguments to be applied at every launch of a folder or workspace. In case of spaces, the values needs to be enclosed with quotes.\n\n**User settings take priority:** If you define arguments like `--management-port`, `--port`, `--console`, `--camel-version`, or `--repos`, your values will override the extension's defaults. Warnings will be shown in the output when conflicts are detected.\n\n**Port resolution:** When you specify `--management-port` or `--port`, the Deployments view will automatically monitor the port you defined instead of the default port. This ensures proper tracking of running integrations.\n\nFor possible values see [official docs](https://camel.apache.org/manual/camel-jbang.html#_creating_and_running_camel_routes).",
             "default": [
-              "--dev"
+              "--dev",
+              "--skip-plugins"
             ],
             "order": 3
           },
