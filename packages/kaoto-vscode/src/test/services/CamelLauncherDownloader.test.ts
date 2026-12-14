@@ -276,6 +276,25 @@ suite('CamelLauncherDownloader Tests', () => {
 			assert.equal(result, getExtractedJarPath(affectedVersion));
 			assert.isTrue(fs.existsSync(result));
 		});
+
+		test('Should keep the launcher that another window extracted while this one was extracting', async () => {
+			const launcherJarPath = writeLauncherJar(affectedVersion);
+			const extractedDir = path.dirname(getExtractedJarPath(affectedVersion));
+			const fileOfOtherWindow = path.join(extractedDir, 'lib', 'other-window.jar');
+			const extractionWhileAnotherWindowFinishes: LauncherExtraction = async (jarPath, destinationDir) => {
+				await fakeJarModeExtraction(jarPath, extractedDir);
+				await fs.promises.writeFile(fileOfOtherWindow, 'in use by the other window');
+				await fakeJarModeExtraction(jarPath, destinationDir);
+			};
+
+			const result = await new CamelLauncherDownloader(undefined, testStoragePath, failIfDownloaded, extractionWhileAnotherWindowFinishes).ensureLauncher(
+				affectedVersion,
+			);
+
+			assert.equal(result, getExtractedJarPath(affectedVersion));
+			assert.isTrue(fs.existsSync(fileOfOtherWindow), 'the extraction of the other window is kept');
+			assert.sameMembers(fs.readdirSync(path.dirname(launcherJarPath)), [path.basename(launcherJarPath), 'extracted']);
+		});
 	});
 
 	test('Should use RedHat Maven repository for RedHat builds', () => {

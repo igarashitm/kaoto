@@ -95,8 +95,7 @@ export class CamelLauncherDownloader {
 			if (!fs.existsSync(path.join(extractionDir, path.basename(launcherJarPath)))) {
 				throw new Error('the extraction wrote no launcher jar');
 			}
-			await fs.promises.rm(extractedDir, { recursive: true, force: true });
-			await fs.promises.rename(extractionDir, extractedDir);
+			await this.moveExtractionIntoPlace(extractionDir, extractedDir, extractedJarPath);
 			KaotoOutputChannel.logInfo(`Camel Launcher extracted to: ${extractedDir}`);
 			return extractedJarPath;
 		} catch (error) {
@@ -105,6 +104,27 @@ export class CamelLauncherDownloader {
 			await fs.promises.rm(extractionDir, { recursive: true, force: true });
 			return launcherJarPath;
 		}
+	}
+
+	/**
+	 * Renames a finished extraction to `extracted/`. An `extracted/` that has the launcher jar is never deleted: another
+	 * window, or another call, extracted it meanwhile and may run it already. On Windows, deleting it while a JVM holds
+	 * its jar open removes the libraries but not the jar, which leaves a launcher that cannot start.
+	 */
+	private async moveExtractionIntoPlace(extractionDir: string, extractedDir: string, extractedJarPath: string): Promise<void> {
+		try {
+			await fs.promises.rename(extractionDir, extractedDir);
+			return;
+		} catch {
+			if (fs.existsSync(extractedJarPath)) {
+				await fs.promises.rm(extractionDir, { recursive: true, force: true });
+				return;
+			}
+		}
+
+		// An `extracted/` without the launcher jar is not a finished extraction, so nothing runs from it
+		await fs.promises.rm(extractedDir, { recursive: true, force: true });
+		await fs.promises.rename(extractionDir, extractedDir);
 	}
 
 	/**
