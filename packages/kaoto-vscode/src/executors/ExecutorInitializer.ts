@@ -4,6 +4,7 @@ import { CamelLauncherDownloader } from '../services/CamelLauncherDownloader';
 import { KaotoCatalogService } from '../services/KaotoCatalogService';
 import { KaotoOutputChannel } from '../extension/KaotoOutputChannel';
 import { DEFAULT_CAMEL_VERSION_FALLBACK, KAOTO_EXECUTOR_TYPE_SETTING_ID } from '../constants';
+import { isLauncherAffectedByNestedJarPaths } from '../utils/Version';
 
 export interface IExecutorHandler {
 	checkJbangOnPath(): Promise<boolean>;
@@ -12,6 +13,24 @@ export interface IExecutorHandler {
 	checkCamelJBangPlugins(): Promise<void>;
 	checkCamelLauncherPlugins(launcherJarPath: string): Promise<void>;
 	setExecutorAvailable(available: boolean): Promise<void>;
+}
+
+/**
+ * Downloads the Camel Launcher, extracted when its version needs it, and adds the Camel plugins that Kaoto uses when
+ * the launcher cannot register its bundled plugins itself. Checking them starts the launcher, which takes a few seconds,
+ * so launchers that register their plugins skip it.
+ * @returns the launcher jar to run
+ */
+export async function prepareCamelLauncher(
+	version: string,
+	downloader: Pick<CamelLauncherDownloader, 'ensureLauncher'>,
+	handler: Pick<IExecutorHandler, 'checkCamelLauncherPlugins'>,
+): Promise<string> {
+	const launcherPath = await downloader.ensureLauncher(version);
+	if (isLauncherAffectedByNestedJarPaths(version)) {
+		await handler.checkCamelLauncherPlugins(launcherPath);
+	}
+	return launcherPath;
 }
 
 /**
@@ -75,8 +94,7 @@ export async function ensureExecutorAvailable(
 			KaotoOutputChannel.logInfo(`Downloading Camel Launcher ${version}...`);
 			const statusBarMessage = vscode.window.setStatusBarMessage(`Kaoto: Preparing Camel Launcher ${version}...`);
 			try {
-				const launcherPath = await downloader.ensureLauncher(version);
-				await contextHandler.checkCamelLauncherPlugins(launcherPath);
+				const launcherPath = await prepareCamelLauncher(version, downloader, contextHandler);
 				KaotoOutputChannel.logInfo(`Camel Launcher ${version} ready at: ${launcherPath}`);
 				vscode.window.setStatusBarMessage('$(check) Kaoto: Camel Launcher ready', 3000);
 				await contextHandler.setExecutorAvailable(true);
