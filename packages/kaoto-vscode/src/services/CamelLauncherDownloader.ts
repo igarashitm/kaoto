@@ -4,6 +4,7 @@ import * as os from 'os'; // NOSONAR
 import { execFile } from 'child_process'; // NOSONAR
 import { promisify } from 'util'; // NOSONAR
 import { ExtensionContext } from 'vscode';
+import { KAOTO_EXECUTOR_TYPE_SETTING_ID } from '../constants';
 import { KaotoOutputChannel } from '../extension/KaotoOutputChannel';
 import { downloadFile, downloadIntoPlace, FileDownload, HttpStatusError } from '../utils/Download';
 import { isLauncherAffectedByNestedJarPaths, isRedHatBuild } from '../utils/Version';
@@ -13,7 +14,11 @@ import { isLauncherAffectedByNestedJarPaths, isRedHatBuild } from '../utils/Vers
  */
 export class LauncherNotFoundError extends Error {
 	constructor(version: string, url: string) {
-		super(`Camel Launcher ${version} is not available. ` + `This version may not exist in the repository. ` + `Attempted URL: ${url}`);
+		super(
+			`Camel Launcher ${version} is not available. This version may not exist in the repository. ` +
+				`To run Camel with the selected runtime catalog, install JBang and set "${KAOTO_EXECUTOR_TYPE_SETTING_ID}" to "jbang". ` +
+				`Attempted URL: ${url}`,
+		);
 		this.name = 'LauncherNotFoundError';
 	}
 }
